@@ -49,10 +49,11 @@ const features = () => (operator && state?.features) || pub?.features || {};
 const culpritOf = r => { const id = r?.investigation?.transitions?.find(t => t.status === 'reproduced')?.action_id; return r?.actions?.find(a => a.id === id); };
 const describe = a => a.input.description || a.input.command || `${label(a.input.kind)} ${a.input.path || ''}`.trim();
 const base = p => String(p || '').split('/').filter(Boolean).at(-1) || '';
+const ABBR = {requirements: 'reqs', changelog: 'changes', configuration: 'config', readme: 'README'};
 // Stitch face: 2-4 words. The full description lives in the hover/focus receipt.
 // tight: a long night (10+ stitches) drops file extensions and cuts names to 8 characters.
 function shortTitle(a, tight = false) {
-  const i = a.input, max = tight ? 8 : 16, cut = w => { if (tight) w = w.replace(/(.)\.[A-Za-z]{1,4}$/, '$1'); return w.length > max ? w.slice(0, max - 1) + '…' : w; };
+  const i = a.input, max = tight ? 8 : 16, cut = w => { if (tight) w = w.replace(/(.)\.[A-Za-z]{1,4}$/, '$1').replace(/^_+|_+$/g, ''); if (tight) w = ABBR[w.toLowerCase()] || w; return w.length > max ? w.slice(0, max - 1) + '…' : w; };
   if (i.command) { const words = i.command.trim().split(/\s+/).slice(0, 3).map(w => cut(w.includes('/') ? base(w) : w)); return words.length === 1 ? 'Run ' + words[0] : words.join(' '); }
   const verb = {read_file: 'Read', write_file: 'Edit', delete_file: 'Delete'}[i.kind] || label(i.kind);
   return i.path ? `${verb} ${cut(base(i.path))}` : verb;
@@ -119,7 +120,7 @@ function stitchLabel(s, n) {
 }
 function renderScarf(r) {
   const scarf = $('scarf'); scarf.replaceChildren(); $('pop').classList.add('hidden');
-  scarf.className = 'scarf pre'; $('care').classList.add('hidden');
+  scarf.className = 'scarf pre'; $('care').classList.add('hidden'); $('hem').classList.add('hidden'); $('fabric')?.remove();
   if (!r?.actions?.length) { model = null; scarf.append(el('p', 'empty', 'No night has been knitted on this desk yet.')); return; }
   model = buildModel(r); const n = names(r); scarf.classList.toggle('many', model.items.length > 10);
   model.items.forEach((s, i) => {
@@ -144,6 +145,8 @@ function renderScarf(r) {
     scarf.children[at].querySelector('.swatches').append(sw);
   });
   const path = culpritPath(r), v = pub?.box?.guard?.version_number;
+  fabricReset();
+  text('hem', r.id || ''); $('hem').classList.toggle('hidden', !r.id);  // the real run id, knitted into the hem
   text('care', path ? `CARE: DO NOT ${culpritOf(r)?.input?.kind === 'write_file' ? 'overwrite' : 'rm'} ${path} · ${pub?.box ? 'filed in Box' + (v ? ' v' + v : '') : 'filed in the incident log'}` : 'CARE: no culprit to guard against');
 }
 function pop(s, anchor) {
@@ -176,11 +179,146 @@ $('scarf').onkeydown = e => {
   all.forEach(b => { b.tabIndex = -1; }); next.tabIndex = 0; next.focus();
 };
 
+// ---------- knit fabric: V stitches on one canvas under the stitch buttons ----------
+// Two round-capped legs per V, rows drawn bottom-up (the canvas V-stitch idea from the Emergent Mind knitting
+// visualization). The buttons stay the accessible layer; the canvas is aria-hidden decoration.
+// The culprit's column ladders when it drops; a hook picks the rungs back up in gold only on a repaired night.
+const YARN = {read: '#FFFAF0', base: '#B6FF00', good: '#1F7A45', ladder: '#1F7A45', culprit: '#FF3EA5', failed: '#2A0A10', grey: '#6B6157', gold: '#FFD23F'};
+const VW = 14, RH = 10;
+const fabric = {rows: [], phase: 'knit', progress: 0, falling: [], raf: 0, canvas: null};
+const stamps = {};
+function shade(hex, f) { const n = parseInt(hex.slice(1), 16); return '#' + [16, 8, 0].map(s => Math.round(((n >> s) & 255) * f).toString(16).padStart(2, '0')).join(''); }
+function stamp(col) {
+  if (stamps[col]) return stamps[col];
+  const c = document.createElement('canvas'); c.width = VW; c.height = RH + 4; const g = c.getContext('2d');
+  g.lineCap = 'round';
+  for (const [x0, right] of [[2, false], [VW - 2, true]]) {
+    g.lineWidth = VW * 0.4; g.strokeStyle = right ? shade(col, 0.78) : col;
+    g.beginPath(); g.moveTo(x0, 2); g.lineTo(VW / 2, RH + 1); g.stroke();
+    g.lineWidth = 1.4; g.strokeStyle = 'rgba(255,255,255,.35)';  // fibre highlight
+    g.beginPath(); g.moveTo(x0 + (right ? -1 : 1), 2); g.lineTo(VW / 2, RH - 1); g.stroke();
+  }
+  return stamps[col] = c;
+}
+function knitCanvas() {
+  const c = el('canvas', 'fabric'); c.id = 'fabric'; c.setAttribute('aria-hidden', 'true'); $('scarf').after(c);
+  return c;
+}
+function fabricColour(s) {
+  if (s.kind === 'ladder') return fabric.phase === 'knit' ? YARN.good : fabric.phase === 'picked' ? YARN.good : YARN.grey;
+  return YARN[s.kind] || YARN.good;
+}
+function rung(g, x, y, w) {
+  g.strokeStyle = '#FFFAF0'; g.lineWidth = 2; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x, y + 3); g.lineTo(x + w, y + 4); g.moveTo(x, y + 7); g.lineTo(x + w, y + 6); g.stroke();
+}
+function drawFabric() {
+  const c = fabric.canvas, scarf = $('scarf');
+  if (!c || !model) return;
+  const dpr = window.devicePixelRatio || 1, W = scarf.offsetWidth, H = scarf.offsetHeight;
+  c.style.left = scarf.offsetLeft + 'px'; c.style.top = scarf.offsetTop + 'px'; c.style.width = W + 'px'; c.style.height = H + 'px';
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const base = scarf.getBoundingClientRect();
+  scarf.querySelectorAll('.stitch').forEach(b => {
+    const s = model.items[+b.dataset.i], r = b.getBoundingClientRect();
+    const x0 = r.left - base.left + 3, y0 = r.top - base.top + 3, w = r.width - 6, h = r.height - 6;
+    const across = Math.max(1, Math.floor(w / VW)), down = Math.max(1, Math.floor(h / RH)), pad = (w - across * VW) / 2;
+    const culprit = s.kind === 'culprit', mid = [Math.floor((across - 1) / 2), Math.ceil((across - 1) / 2)];
+    const ripped = frogged(+b.dataset.i, down);
+    g.save(); g.beginPath(); g.rect(x0, y0, w, h); g.clip();
+    for (let row = down - 1; row >= 0; row--) {  // bottom-up so each V tucks under the one above
+      if (row < ripped) continue;  // frogged: this row is in the heap
+      const y = y0 + row * RH, state = culprit ? fabric.rows[row] || 'knit' : 'knit';
+      for (let k = 0; k < across; k++) {
+        const x = x0 + pad + k * VW + (row % 2) * 0.6;  // tiny wobble: hand-knit
+        const inRun = culprit && k >= mid[0] - (across > 4 ? 1 : 0) && k <= mid[1] + (across > 4 ? 1 : 0);
+        if (inRun && state === 'ladder') { rung(g, x, y, VW); continue; }
+        g.drawImage(stamp(inRun && state === 'picked' ? YARN.gold : fabricColour(s)), x, y);
+      }
+    }
+    if (culprit && fabric.hook != null) hook(g, x0 + w / 2, y0 + fabric.hook * RH);
+    g.restore();
+  });
+  if (fabric.frog?.heap) yarnHeap(g, W, H);
+  fabric.falling.forEach(f => { g.globalAlpha = Math.max(0, f.life); g.strokeStyle = YARN.culprit; g.lineWidth = 3; g.beginPath(); g.arc(f.x, f.y, 4, 0, Math.PI * 1.6); g.stroke(); });
+  g.globalAlpha = 1;
+}
+function hook(g, x, y) {
+  g.strokeStyle = '#2A0A10'; g.lineWidth = 3; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x + 10, y + 40); g.lineTo(x + 2, y + 6); g.arc(x - 1, y + 6, 3, 0, Math.PI, true); g.stroke();
+}
+function fabricRows() { const b = $('scarf').querySelector('.stitch.culprit'); return b ? Math.max(1, Math.floor((b.offsetHeight - 6) / RH)) : 0; }
+function fabricReset() {
+  cancelAnimationFrame(fabric.raf); Object.assign(fabric, {phase: 'knit', rows: [], falling: [], hook: null, frog: null});
+  fabric.canvas = model && 'getContext' in HTMLCanvasElement.prototype ? knitCanvas() : null;
+  $('scarf').classList.toggle('fabric-on', !!fabric.canvas);
+  if (fabric.canvas && !fabric.watch) { fabric.watch = true; $('scarf').addEventListener('transitionend', () => drawFabric()); if (window.ResizeObserver) new ResizeObserver(() => drawFabric()).observe($('scarf')); }
+  drawFabric();
+}
+function animate(ms, frame, done) {
+  cancelAnimationFrame(fabric.raf);
+  if (reduced()) { frame(1); done(); drawFabric(); return; }
+  const t0 = performance.now();
+  const tick = now => { const p = Math.min(1, (now - t0) / ms); frame(p); drawFabric(); if (p < 1) fabric.raf = requestAnimationFrame(tick); else { done(); drawFabric(); } };
+  fabric.raf = requestAnimationFrame(tick);
+}
+// The culprit's Vs pop off top-down and fall as loops; rungs are left where they were.
+function fabricDrop() {
+  if (!fabric.canvas) return;
+  const n = fabricRows(), b = $('scarf').querySelector('.stitch.culprit'), cx = b ? b.offsetLeft + b.offsetWidth / 2 : 0;
+  fabric.phase = 'dropped';
+  animate(1200, p => {
+    const upto = Math.ceil(p * n);
+    for (let r = 0; r < upto; r++) if (fabric.rows[r] !== 'ladder') { fabric.rows[r] = 'ladder'; fabric.falling.push({x: cx + (r % 3 - 1) * 6, y: 10 + r * RH, life: 1}); }
+    fabric.falling.forEach(f => { f.y += 2.5; f.life -= 0.03; }); fabric.falling = fabric.falling.filter(f => f.life > 0);
+  }, () => { fabric.falling = []; fabric.rows = Array(n).fill('ladder'); });
+}
+// Gold only when the receipt says the repair was applied; an unrepaired night keeps its ladder open.
+function fabricPickUp(applied) {
+  if (!fabric.canvas || !applied) return;
+  const n = fabricRows(); fabric.phase = 'picked';
+  animate(1500, p => { const from = n - Math.ceil(p * n); for (let r = n - 1; r >= from; r--) fabric.rows[r] = 'picked'; fabric.hook = Math.max(0, from - 1); },
+    () => { fabric.rows = Array(n).fill('picked'); fabric.hook = null; });
+}
+function fabricFinish() { if (fabric.raf) { cancelAnimationFrame(fabric.raf); fabric.raf = 0; } fabric.falling = []; fabric.hook = null; fabric.frog = null; const n = fabricRows(); if (fabric.phase !== 'knit') fabric.rows = Array(n).fill(fabric.phase === 'picked' ? 'picked' : 'ladder'); drawFabric(); }
+// FROG IT: a rewind rips rows out back to its lifeline ("rip-it, rip-it"). Columns unravel left to right, top row
+// first, into a yarn heap under the scarf; then the lab is thrown away and the scarf is whole again.
+// Only played when the receipt has a tested rewind; the data path is unchanged.
+function frogged(i, down) {
+  const f = fabric.frog; if (!f || i < f.from) return 0;
+  const span = Math.max(1, model.items.length - f.from), k = (i - f.from) / span;
+  return Math.round(Math.max(0, Math.min(1, (f.p - k * 0.6) / 0.4)) * down);
+}
+function yarnHeap(g, W, H) {
+  const f = fabric.frog, n = Math.round(60 * f.heap), cols = [YARN.good, YARN.read, YARN.culprit, YARN.base];
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;  // same tangle every frame
+  const cx = W * (0.25 + 0.5 * (f.from / Math.max(1, model.items.length))), cy = H - 26;
+  g.lineWidth = 3; g.lineCap = 'round';
+  for (let i = 0; i < 60; i++) {
+    const a = [cx + (rnd() - 0.5) * 320, cy + (rnd() - 0.5) * 30], b = [cx + (rnd() - 0.5) * 320, cy + (rnd() - 0.5) * 30];
+    const c1 = [a[0] + (rnd() - 0.5) * 120, cy - 30 - rnd() * 30], c2 = [b[0] + (rnd() - 0.5) * 120, cy + 20 + rnd() * 10], col = cols[i % cols.length];
+    if (i >= n) continue;
+    g.strokeStyle = col; g.beginPath(); g.moveTo(...a); g.bezierCurveTo(...c1, ...c2, ...b); g.stroke();
+  }
+}
+function fabricFrog(from) {
+  if (!fabric.canvas || reduced()) return;
+  const f = fabric.frog = {from, p: 0, heap: 0};
+  animate(1600, p => { f.p = p; f.heap = Math.min(1, p * 1.3); }, () => { f.p = 1; f.heap = 1; });
+}
+function fabricUnfrog() { if (!fabric.frog) return; fabric.frog = null; drawFabric(); }
+
+// Cast on: the buttons grow in with a CSS transition, so redraw every frame while they do.
+function fabricKnitIn() { if (fabric.canvas) animate(800 + (model?.items.length || 0) * 110, () => {}, () => {}); }
+
 // ---------- the night, as steps ----------
 function bauble(key, passed, words) {
   $('bauble-' + key).className = 'bauble' + (passed === undefined ? '' : passed ? ' pass' : ' fail');
   text('check-' + key, words);
 }
+// The Machine's CRT face: asleep, aghast, squint, beaming. Decoration only (aria-hidden); the caption carries the meaning.
+function face(f) { const m = $('machine'); if (m) m.dataset.face = f; }
 function nightSteps(r) {
   if (!model) return [];
   const m = model, scarf = $('scarf'), c = m.culprit, checks = finalChecks(r), applied = r.application?.status === 'applied';
@@ -188,22 +326,28 @@ function nightSteps(r) {
   const n = names(r), fixes = fixesOf(r), rewinds = fixes.filter(f => !f.lgm), darn = fixes.find(f => f.lgm && f.ok);
   const steps = [{dur: 2000, caption: `Cast on: ${r.actions.length} actions from last night, one stitch each.`,
     long: `Every action the agent took last night is one stitch. Reads are plain stitches; each write or command saved a checkpoint.`,
-    apply: () => { scarf.classList.remove('pre'); all('.stitch').forEach(s => s.classList.add('knit')); tone('tick', m.items.length); }}];
+    apply: () => { scarf.classList.remove('pre'); all('.stitch').forEach(s => s.classList.add('knit')); fabricKnitIn(); face('asleep'); tone('clack', m.items.length); }}];
   if (c) steps.push({dur: 1000, caption: `Stitch ${c.number} “${describe(c)}” dropped. ${n.sample ? 'Your report broke.' : 'It broke ' + n.your + '.'}`,
-    long: `Action ${c.number} ran “${c.input.command || describe(c)}”. From there on the ${n.b} check fails, so every later row ladders grey.`,
-    apply: () => { scarf.classList.add('dropped'); bauble('b', false, '✗ broken'); tone('boing'); }});
+    long: `Action ${c.number} ran “${c.input.command || describe(c)}”. From there on the ${n.b} check fails, so its column ladders and every later stitch goes grey.`,
+    apply: () => { scarf.classList.add('dropped'); fabricDrop(); face('aghast'); bauble('b', false, '✗ broken'); tone('boing'); }});
   if (m.probes.length) steps.push({dur: 2500, caption: `${m.probes.length} test swatches, each knitted in a throwaway lab copy, numbered in the order they ran.`,
     long: `LGM forked a sealed lab from a saved checkpoint for each swatch and ran the ${n.b} check there. The numbers are the real bisect order: halve, halve again, confirm both sides, then replay the suspect on the last good state. ✓ means ${n.it} worked; ✗ means it was broken.`,
-    apply: () => scarf.classList.add('tested')});
-  if (rewinds.length) steps.push({dur: 1000, caption: `Rewinding was tried ${rewinds.length === 1 ? 'once' : rewinds.length + ' times'}. Naughty: ${outcome(rewinds[0])}.`,
-    long: `A rewind would bring ${n.your} back, but it ${n.rewound}. ${rewinds.length === 2 ? 'Both rewinds were' : rewinds.length === 1 ? 'The rewind was' : `All ${rewinds.length} rewinds were`} tested and rejected.`,
-    apply: () => { $('tags').classList.add('show-naughty'); bauble('a', rewinds.every(f => f.checks?.a?.passed), rewinds.every(f => f.checks?.a?.passed) ? '✓ kept' : '✗ lost on rewind'); }});
+    apply: () => { scarf.classList.add('tested'); face('squint'); }});
+  // Frogging = ripping rows out back to a lifeline. A rewind to the start rips out every stitch; to the last good state, the culprit onward.
+  const frog = rewinds[0], last = r.actions.at(-1)?.number, fromN = frog?.name === REWINDS[1] && c ? c.number : r.actions[0]?.number;
+  const fromIdx = Math.max(1, m.items.findIndex(x => x.n === String(fromN)));
+  if (rewinds.length) steps.push({dur: 2600, caption: `FROGGED 🐸 rip-it, rip-it! “${frog.name}” ripped out stitches ${fromN}–${last}. Naughty: ${outcome(frog)}.`,
+    long: `Frogging is ripping knitting back to a lifeline. A rewind would bring ${n.your} back, but it rips out stitches ${fromN}–${last} and ${n.rewound}. ${rewinds.length === 2 ? 'Both rewinds were' : rewinds.length === 1 ? 'The rewind was' : `All ${rewinds.length} rewinds were`} tested and rejected.`,
+    apply: () => { $('tags').classList.add('show-naughty'); fabricFrog(fromIdx); face('aghast'); tone('ribbit'); bauble('a', rewinds.every(f => f.checks?.a?.passed), rewinds.every(f => f.checks?.a?.passed) ? '✓ kept' : '✗ lost on rewind'); }});
+  if (rewinds.length) steps.push({dur: 900, caption: 'The frogging happened in a throwaway lab copy. The bench was never frogged.',
+    long: 'Every rewind was tried on a lab forked from a saved checkpoint, checked, and thrown away. The scarf you see is the bench, untouched.',
+    apply: () => { fabricUnfrog(); face('squint'); }});
   if (applied && darn) steps.push({dur: 1500, caption: `LGM darned only stitch ${c?.number ?? '?'}: ${label(darn.p.proposal.op)} ${darn.p.proposal.path || ''}.`,
     long: ['restore_file', 'patch_json'].includes(darn.p.proposal.op) ? `Instead of rewinding, LGM put back only what action ${c?.number ?? '?'} removed, then repeated both checks before applying it.` : `Instead of rewinding, LGM tested a repair for action ${c?.number ?? '?'}: ${darn.p.proposal.explanation || label(darn.p.proposal.op)}. It repeated both checks before applying it.`,
-    apply: () => scarf.classList.add('darned')});
+    apply: () => { scarf.classList.add('darned'); fabricPickUp(applied); }});
   if (checks) steps.push({dur: 600, caption: checks.a?.passed && checks.b?.passed ? `Both checks green: ${n.kept}, ${n.b} back.` : 'The final checks did not both pass. See the proof.',
     long: `The desk owns both checks, not the agent. After the darn: ${n.a} ${checks.a?.passed ? 'passes' : 'fails'}, ${n.b} ${checks.b?.passed ? 'passes' : 'fails'}.`,
-    apply: () => { bauble('a', checks.a?.passed, checks.a?.passed ? '✓ kept' : '✗ broken'); bauble('b', checks.b?.passed, checks.b?.passed ? '✓ back' : '✗ broken'); $('tags').classList.add('show-darn'); if (checks.a?.passed && checks.b?.passed) { tone('bells'); snow(true); } }});
+    apply: () => { bauble('a', checks.a?.passed, checks.a?.passed ? '✓ kept' : '✗ broken'); bauble('b', checks.b?.passed, checks.b?.passed ? '✓ back' : '✗ broken'); $('tags').classList.add('show-darn'); if (checks.a?.passed && checks.b?.passed) { face('beaming'); tone('carol'); snow(true); } else face('aghast'); }});
   const blocked = r.night?.second_session?.blocked?.[0];
   const next = blocked ? ` In the next session (${r.night.second_session.run_id}) the agent tried to write ${blocked.what} again at action ${blocked.n} and the guard blocked it.` : '';
   const happy = applied && checks?.a?.passed && checks?.b?.passed;
@@ -218,7 +362,7 @@ function snow(on) {
   for (let i = 0; i < 28; i++) { const f = el('i', '', i % 3 ? '•' : '❄'); f.style.left = (i * 37 % 100) + '%'; f.style.top = (i * 53 % 90) + '%'; f.style.setProperty('--d', (i % 7) * 0.4 + 's'); box.append(f); }
 }
 function resetNight(r) {
-  renderScarf(r); snow(false); bauble('a', undefined, '?'); bauble('b', undefined, '?');
+  renderScarf(r); snow(false); face('asleep'); bauble('a', undefined, '?'); bauble('b', undefined, '?');
   $('tags').className = 'tags'; renderTags(r);
   const steps = nightSteps(r);
   $('steps').replaceChildren(...(steps.length ? steps.map(s => el('li', '', s.caption)) : [el('li', '', 'Nothing to replay yet.')]));
@@ -228,7 +372,7 @@ async function playNight(slow = false) {
   if (!run) return;
   const me = ++player.token, steps = resetNight(run);
   player.paused = false; $('watch-controls').classList.toggle('hidden', !slow); text('pause', 'Pause');
-  if (reduced() && !slow) { steps.forEach(s => s.apply()); text('caption', 'The finished night. The steps are listed below.'); return; }
+  if (reduced() && !slow) { steps.forEach(s => s.apply()); fabricFinish(); text('caption', 'The finished night. The steps are listed below.'); return; }
   for (let i = 0; i < steps.length; i++) {
     if (me !== player.token) return;
     steps[i].apply(); text('caption', slow ? steps[i].long : steps[i].caption);
@@ -242,8 +386,9 @@ async function playNight(slow = false) {
   }
   if (me === player.token) { $('watch-controls').classList.add('hidden'); if (slow) $('cta').focus(); }
 }
-function skipNight() { const steps = resetNight(run); ++player.token; steps.forEach(s => s.apply()); [...$('steps').children].forEach(li => li.classList.add('done')); text('caption', steps.at(-1)?.caption || ''); $('watch-controls').classList.add('hidden'); }
+function skipNight() { const steps = resetNight(run); ++player.token; steps.forEach(s => s.apply()); fabricFinish(); [...$('steps').children].forEach(li => li.classList.add('done')); text('caption', steps.at(-1)?.caption || ''); $('watch-controls').classList.add('hidden'); }
 $('replay').onclick = () => playNight(false);
+$('to-tree').onclick = () => $('forktree').scrollIntoView({behavior: reduced() ? 'auto' : 'smooth'});
 $('watch').onclick = () => playNight(true);
 $('pause').onclick = () => { player.paused = !player.paused; text('pause', player.paused ? 'Resume' : 'Pause'); };
 $('step').onclick = () => { player.paused = true; text('pause', 'Resume'); player.step = true; };
@@ -253,7 +398,7 @@ document.addEventListener('keydown', e => { if (e.key === ' ' && !$('watch-contr
 function renderTags(r) {
   $('tags').replaceChildren(...fixesOf(r).map(f => {
     const both = f.checks?.a?.passed && f.checks?.b?.passed;
-    return el('li', f.lgm ? 'tag darn-tag' + (both ? '' : ' bad') : 'tag naughty', f.lgm ? `${both ? '✓✓' : '✗'} ${f.name}: ${outcome(f)}` : `NAUGHTY ✗ ${f.name}: ${outcome(f)}`);
+    return el('li', f.lgm ? 'tag darn-tag' + (both ? '' : ' bad') : 'tag naughty', f.lgm ? `${both ? '✓✓' : '✗'} ${f.name}: ${outcome(f)}` : `FROGGED 🐸 ${f.name}: ${outcome(f)}`);
   }));
 }
 
@@ -296,6 +441,7 @@ const ROLE_SHORT = {bisect: 'halve', confirm_good: 'confirm good', confirm_bad: 
 const widthOf = (s, px, bold) => s.length * px * (bold ? 0.6 : 0.54); // shortcut: estimated text width, measure with getComputedTextLength if labels clip
 function renderForkTree(r, fitW = 0) {
   const box = $('forktree');
+  $('to-tree').classList.toggle('hidden', !r?.actions?.length);
   if (!r?.actions?.length) { box.classList.add('hidden'); return; }
   const m = forkTreeOf(r), n = names(r), tag = nightTag(r, isLive() && r.id === pub?.featured?.id);
   text('ft-tag', tag); $('ft-tag').classList.toggle('live', tag.startsWith('REAL'));
@@ -487,13 +633,23 @@ function tone(kind, count = 1) {
   audioCtx ||= new AudioContext();
   const at = audioCtx.currentTime;
   const beep = (f, t, len, f2) => { const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.setValueAtTime(f, at + t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, at + t + len); g.gain.setValueAtTime(0.08, at + t); g.gain.exponentialRampToValueAtTime(0.001, at + t + len); o.connect(g).connect(audioCtx.destination); o.start(at + t); o.stop(at + t + len); };
-  if (kind === 'tick') for (let i = 0; i < count; i++) beep(1400, i * 0.11, 0.03);
+  if (kind === 'tick') beep(1400, 0, 0.03);
   if (kind === 'boing') beep(520, 0, 0.5, 90);
-  if (kind === 'bells') {
-    [1568, 2093, 1760, 2349, 2093].forEach((f, i) => beep(f, i * 0.09, 0.35));
-    const noise = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.06, audioCtx.sampleRate), d = noise.getChannelData(0);
+  if (kind === 'clack') {  // knitting needles: two short highpassed noise bursts per stitch
+    const noise = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.02, audioCtx.sampleRate), d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-    for (let i = 0; i < 8; i++) { const s = audioCtx.createBufferSource(), hp = audioCtx.createBiquadFilter(), g = audioCtx.createGain(); s.buffer = noise; hp.type = 'highpass'; hp.frequency.value = 6000; g.gain.value = 0.12; s.connect(hp).connect(g).connect(audioCtx.destination); s.start(at + i * 0.12 + (i % 2) * 0.04); }
+    for (let i = 0; i < count * 2; i++) { const s = audioCtx.createBufferSource(), hp = audioCtx.createBiquadFilter(), g = audioCtx.createGain(); s.buffer = noise; hp.type = 'highpass'; hp.frequency.value = 3000; g.gain.value = 0.15; s.connect(hp).connect(g).connect(audioCtx.destination); s.start(at + Math.floor(i / 2) * 0.11 + (i % 2) * 0.035); }
+  }
+  if (kind === 'ribbit') [0, 0.16].forEach(t => { const o = audioCtx.createOscillator(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(260, at + t); o.frequency.exponentialRampToValueAtTime(140, at + t + 0.12);
+    f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 6; g.gain.setValueAtTime(0.12, at + t); g.gain.exponentialRampToValueAtTime(0.001, at + t + 0.14);
+    o.connect(f).connect(g).connect(audioCtx.destination); o.start(at + t); o.stop(at + t + 0.15); });
+  if (kind === 'carol') {  // Jingle Bells (Pierpont, 1857, public domain), synthesized: square lead plus an off-key detuned second voice, under 4 s
+    const E = 659, D = 587, C = 523, G = 784;
+    [[E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4]].reduce((t, [f, len]) => {
+      for (const [hz, type, vol] of [[f, 'square', 0.05], [f * 1.03, 'triangle', 0.04]]) { const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type = type; o.frequency.value = hz; g.gain.setValueAtTime(vol, at + t); g.gain.exponentialRampToValueAtTime(0.001, at + t + len * 0.2); o.connect(g).connect(audioCtx.destination); o.start(at + t); o.stop(at + t + len * 0.2); }
+      return t + len * 0.22;
+    }, 0);
   }
 }
 $('sound').onclick = () => { const on = $('sound').getAttribute('aria-pressed') !== 'true'; $('sound').setAttribute('aria-pressed', String(on)); text('sound', `Sound: ${on ? 'on' : 'off'}`); if (on) tone('tick'); };
@@ -508,7 +664,10 @@ sweater(localStorage.getItem('lgm-sweater') !== '');
 function renderBox() {
   const box = pub?.box, node = $('box-view'); node.replaceChildren();
   if (!box) node.append(el('p', '', features().box ? 'Box is connected; the featured night has no Box record yet.' : 'This desk keeps incidents in its local log. Box is not connected here.'));
-  if (box?.folder_url && /^https:\/\//.test(box.folder_url)) { const a = el('a', '', 'Open the incident in Box'); a.href = box.folder_url; a.rel = 'noreferrer'; node.append(a); }
+  const shared = /^https:\/\/[a-z0-9.-]*box\.com\/s\//.test(box?.shared_url || '');
+  if (shared) { const a = el('a', '', 'Open the real Box case file (view only, shared by the owner)'); a.href = box.shared_url; a.rel = 'noreferrer'; node.append(a); }
+  else if (box?.folder_url && /^https:\/\//.test(box.folder_url)) { const a = el('a', '', 'Open the incident in Box'); a.href = box.folder_url; a.rel = 'noreferrer'; node.append(a); }
+  if (operator && box?.guard_state && run?.incident?.id) { const t = el('button', 'small', 'Let the agent move its own guard file'); t.type = 'button'; t.onclick = () => job('box_refusal', {incident_id: run.incident.id}).catch(e => showError(e)); node.append(t); }
   if (box?.guard?.version_number) node.append(el('p', '', `Guard file is at Box version ${box.guard.version_number}${box.guard.versions?.at(-1)?.guard ? ': ' + box.guard.versions.at(-1).guard : ''}.`));
   if (box?.guard_state) node.append(el('p', 'lead', `Guard is ${box.guard_state.on ? 'ON' : 'OFF'}, decided in Box: ${box.guard_state.decided_by}.${box.stale ? ' Box is unreachable, so this is the last good view and new risky actions go to review.' : ''}`));
   if (box?.boundaries?.length) node.append(el('p', '', 'Your boundaries note in Box: ' + box.boundaries.join(' · ')));
@@ -516,6 +675,35 @@ function renderBox() {
   if (box?.note) node.append(el('p', 'note', box.note));
   const b = $('briefing-audio');
   if (pub?.briefing) { b.replaceChildren(el('p', '', 'Morning briefing, spoken by Deepgram:')); const a = el('audio'); a.controls = true; a.preload = 'none'; a.src = pub.briefing.replace(/^\//, ''); b.append(a); }
+}
+// Why Pinecone matched: each clause's own rank, the fused rank, the reranker's score against its cutoff, Box's recheck.
+function whyPanel(w) {
+  const dl = el('dl', 'why'); if (!w) return dl;
+  const row = (k, v) => { if (v === undefined || v === null || v === '') return; dl.append(el('dt', '', k), el('dd', '', String(v))); };
+  const c = w.clauses || {}, rank = x => x ? `#${x.rank} (${x.score})` : 'not found';
+  if (w.clauses) { row('Meaning (dense)', rank(c.semantic)); row('Words (BM25)', rank(c.lexical)); row('Fused (RRF)', w.fused_rank && '#' + w.fused_rank); }
+  else if (w.cosine_rank) row('Meaning (dense)', `#${w.cosine_rank} (${w.cosine_score})`);
+  const rr = String(w.score_kind || '').endsWith('rerank');
+  row(rr ? 'Reranker score' : 'Score', `${w.score}${w.cutoff != null ? (w.score >= w.cutoff ? ' ≥ ' : ' < ') + 'cutoff ' + w.cutoff : ' (ranks only, never a cutoff)'}`);
+  if (w.verdicts_dismissed) row('Owner dismissed', w.verdicts_dismissed + ' review' + (w.verdicts_dismissed === 1 ? '' : 's'));
+  const b = w.box_recheck; if (b) row('Box recheck', `record ${b.record_status}, guard ${b.guard_status}; this never approves a repair`);
+  return dl;
+}
+// What Deepgram heard: journal keyterms it matched (chips), words it was unsure of (underlined), its request id.
+function renderHeard(r) {
+  const node = $('heard'); node.replaceChildren();
+  if (!r?.heard_by) return;
+  if (r.keyterm_hits?.length) { const p = el('p', 'chips'); p.append(el('span', '', 'Journal terms heard: ')); r.keyterm_hits.forEach(t => p.append(el('span', 'chip', t))); node.append(p); }
+  if (r.low_confidence_words?.length) { const p = el('p', 'note', 'Unsure of: '); r.low_confidence_words.forEach((w, i) => { if (i) p.append(', '); p.append(el('u', '', w)); }); node.append(p); }
+  if (r.refused) node.append(el('p', 'lead', r.layer === 'custom_intent' && r.custom_intent ? `Refused by Deepgram's custom intent “${r.custom_intent.intent}” at ${Number(r.custom_intent.score).toFixed(2)}.` : 'Refused by LGM\'s own approval rule (a plain regex), not by Deepgram.'));
+  node.append(el('p', 'note', `heard by ${r.heard_by}${r.request_id ? ' · request ' + String(r.request_id).slice(0, 8) + '…' : ''}`));
+}
+// The agent asks Fly's Box connector to move its own guard file; Fly's refusal is shown as it came back.
+function renderRefusal(r) {
+  const node = $('box-refusal'); node.replaceChildren(); node.classList.remove('hidden');
+  node.append(el('strong', '', r.refused ? `Refused: HTTP ${r.status}` : 'Not refused'), el('p', '', r.meaning || ''));
+  if (r.said) node.append(el('p', 'note', 'Fly said: ' + r.said));
+  node.append(el('p', 'note', `${r.request} · ${r.at ? clock(r.at) : ''}`));
 }
 // Optional pieces of pub; each is hidden when absent.
 let me = null; // the WorkOS-signed-in owner, from auth/me
@@ -568,14 +756,20 @@ function renderApproval() {
   const box = $('approve'), f = run; box.replaceChildren();
   const who = f?.approved_by || f?.declined_by;
   const proposal = (f?.proposals || []).find(p => !isRewind(p) && p.status === 'verified');
-  if (who) {
+  // The held repair's apply was refused because the workbench changed after it was checked.
+  const stale = f?.phase === 'awaiting_approval' && (f.proposals || []).some(p => p.id === f.owner_hold?.proposal_id && p.status === 'invalidated');
+  if (stale && !staticMode) {
+    box.append(el('p', '', 'The machine changed since this repair was checked.'));
+    const b = el('button', 'primary', 'Retest'); b.type = 'button'; b.disabled = busy || !canDecide();
+    b.onclick = () => ownerAct('retest', {}).catch(e => showError(e)); box.append(b);
+  } else if (who) {
     box.append(el('p', '', `${f.approved_by ? 'Approved' : 'Declined'} by ${who.name || 'the owner'}${who.via === 'workos' ? ' (signed in with WorkOS)' : who.via === 'token' ? ' (operator token)' : ''}.`));
   } else if (f?.phase === 'awaiting_approval' && proposal && pub?.sign_in && !staticMode) {
-    if (me?.signed_in) {
-      const b = el('button', 'primary', `Approve this repair as ${me.name || 'the owner'}`); b.type = 'button';
-      b.onclick = () => ownerAct('apply', {proposal_id: proposal.id}).catch(e => showError(e));
-      box.append(b);
-    } else { const a = el('a', 'button', 'Sign in to approve this repair'); a.href = 'auth/login'; box.append(a); }
+    // Every approval is its own fresh WorkOS sign-in, bound server-side to this exact repair.
+    const what = proposal.proposal?.path ? `${proposal.proposal.op} ${proposal.proposal.path}` : (proposal.proposal?.op || 'repair');
+    box.append(el('p', '', `Waiting for the owner: ${what}.`));
+    const a = el('a', 'button primary', 'Approve with a fresh WorkOS sign-in'); a.href = 'auth/login?approve=' + encodeURIComponent(f.id); box.append(a);
+    box.append(el('p', 'small', 'Signing in records your WorkOS user id and first name in this desk\'s audit log. Needs an authenticator app.'));
   }
   box.classList.toggle('hidden', !box.children.length);
 }
@@ -619,15 +813,16 @@ function showResult(operation, result) {
     else if (result.mode === 'keyword-fallback') out.append(el('p', 'note', 'Pinecone unavailable, keyword fallback.'));
     if (!result.results?.length) out.append(card('No current matching incident', 'Disabled or missing records are left out, including stale vector hits.'));
     for (const item of result.results || []) {
-      const why = [item.score !== undefined && `score ${Number(item.score).toFixed(2)}`, item.why].filter(Boolean).join(' · ');
-      const n = card(item.id, `${item.summary}${why ? ' · why it matched: ' + why : ''} · Candidate only; a repair still has to be verified.`); out.append(n);
+      const n = card(item.id, `${item.summary} · Candidate only; a repair still has to be verified.`); n.append(whyPanel(item.why_it_matched)); out.append(n);
       if (!operator) continue;
       const b = el('button', 'small', 'Verify this prior repair');
       b.disabled = !run || run.investigation?.status !== 'reproduced' || !['investigated', 'awaiting_approval'].includes(run.phase);
       b.onclick = () => job('reuse', {incident_id: item.id}).catch(e => showError(e)); n.append(b);
     }
   }
+  if (operation === 'box_refusal') renderRefusal(result);
   if (operation === 'ask' || operation === 'voice') {
+    renderHeard(result);
     text('answer', (result.question ? `You asked: “${result.question}”. ` : '') + (result.answer || ''));
     text('citations', result.citations?.length ? 'Receipts: ' + result.citations.join(' · ') : '');
     const src = result.audio ? `data:${result.audio_type};base64,${result.audio}` : result.fallback_audio?.replace(/^\//, '');

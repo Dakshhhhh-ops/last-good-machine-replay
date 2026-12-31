@@ -26,6 +26,9 @@ label { font-size: 17px; }
 .input-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
 .input-row input { flex: 1 1 260px; }
 .note { font-size: 15px; color: var(--grey); margin: 6px 0; }
+.chip { display: inline-block; padding: 1px 8px; margin: 2px 4px 2px 0; border-radius: 10px; background: #1F7A45; color: #FFFAF0; font-size: 15px; }
+dl.why { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; font-size: 15px; margin: 6px 0; }
+dl.why dt { font-weight: bold; } dl.why dd { margin: 0; }
 pre, code { font: 14px/1.45 ui-monospace, Consolas, monospace; }
 pre { white-space: pre-wrap; word-break: break-word; background: #fff; border: 2px dashed var(--grey); padding: 12px; max-height: 420px; overflow: auto; }
 
@@ -55,8 +58,35 @@ main { max-width: 1366px; margin: 0 auto; padding: 0 24px 40px; overflow-x: clip
 .panel-tab h3 { font-size: 20px; margin: 22px 0 8px; }
 
 /* first screen */
-.hero { text-align: center; }
-h1 { font: 44px/1.1 var(--pixel); margin: 14px 0 2px; color: var(--red); text-shadow: 3px 3px 0 var(--gold), 6px 6px 0 var(--pink), 8px 8px 0 var(--ink); white-space: nowrap; }
+.hero { text-align: center; display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 16px; }
+/* The Machine: a beige box computer in a too-big sweater. Drawn in code, aria-hidden; the caption carries the meaning. */
+.machine { flex: 0 0 auto; width: 118px; height: auto; overflow: visible; }
+.machine .m-box { fill: #E8DCC0; stroke: var(--ink); stroke-width: 4; }
+.machine .m-screen { fill: #1B3A2A; stroke: var(--ink); stroke-width: 3; }
+.machine .m-slot { fill: var(--ink); } .machine .m-led { fill: var(--lime); stroke: var(--ink); stroke-width: 2; }
+.machine .m-label { fill: var(--gold); font: 14px var(--pixel); }
+.machine .m-sweater { fill: var(--red); stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
+.machine .m-zig { fill: none; stroke: var(--gold); stroke-width: 4; stroke-linejoin: round; } .machine .m-zig2 { stroke: var(--lime); }
+.machine .m-flake { fill: #fff; font: 22px var(--comic); }
+.machine .m-scarf { fill: var(--lime); stroke: var(--ink); stroke-width: 3; }
+.machine .m-hat { fill: var(--red); stroke: var(--ink); stroke-width: 3; } .machine .m-trim, .machine .m-pom { fill: #fff; stroke: var(--ink); stroke-width: 3; }
+.machine .f { display: none; fill: none; stroke: #7CFF8A; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.machine .f text { fill: #7CFF8A; stroke: none; font: 18px var(--pixel); }
+.machine .m-sweat { fill: #7FD3FF; stroke: var(--ink); stroke-width: 2; }
+.machine .m-lens { stroke: var(--ink); stroke-width: 4; fill: rgba(255,255,255,.5); }
+.machine .m-blush { fill: var(--pink); stroke: none; }
+.machine[data-face="asleep"] .f-asleep, .machine[data-face="aghast"] .f-aghast, .machine[data-face="squint"] .f-squint, .machine[data-face="beaming"] .f-beaming { display: inline; }
+@media (prefers-reduced-motion: no-preference) {
+  .machine { animation: bob 3s ease-in-out infinite; transform-origin: 50% 100%; }
+  .machine[data-face="asleep"] .f-asleep text { animation: snooze 2.4s ease-in-out infinite; }
+}
+@keyframes bob { 50% { transform: rotate(-2deg) translateY(-3px); } }
+@keyframes snooze { 0% { transform: translate(0, 4px); opacity: .3; } 60% { opacity: 1; } 100% { transform: translate(4px, -6px); opacity: 0; } }
+/* Stitched hem: the run id from the receipt, knitted in */
+.hem { margin: 10px 0 0 70px; width: fit-content; font: 16px var(--pixel); letter-spacing: 3px; color: var(--gold); background: var(--ink); background-image: var(--knit); background-size: 18px 15px; padding: 3px 16px; border: 3px dashed var(--gold); border-radius: 4px; }
+.after-tree { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; justify-content: center; margin-top: 24px; }
+.after-tree .hook { flex: 1 1 100%; max-width: 900px; }
+h1 { font: 40px/1.1 var(--pixel); margin: 14px 0 2px; color: var(--red); text-shadow: 3px 3px 0 var(--gold), 6px 6px 0 var(--pink), 8px 8px 0 var(--ink); white-space: nowrap; }
 .sub { font-size: 20px; margin: 4px 0 18px; }
 
 .scarf-wrap { position: relative; margin: 0; padding: 0 46px; }
@@ -167,7 +197,7 @@ h1 { font: 44px/1.1 var(--pixel); margin: 14px 0 2px; color: var(--red); text-sh
 .watch-controls { margin-top: 8px; }
 
 /* below the fold */
-.first { position: relative; min-height: calc(100vh - 68px); }
+.first { position: relative; }
 .snow { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 6; }
 .snow i { position: absolute; font-style: normal; font-size: 18px; color: #fff; text-shadow: 0 0 2px var(--ink), 1px 1px 0 var(--pink); }
 @media (prefers-reduced-motion: no-preference) { .snow i { animation: fall 3.2s linear var(--d) infinite; } }
@@ -227,6 +257,15 @@ body:not(.sweater) .stitch { border-radius: 8px; background-image: none; transfo
 body:not(.sweater) .top { background: var(--red); }
 body:not(.sweater) .scarf-wrap::before, body:not(.sweater) .scarf-wrap::after, body:not(.sweater) .pom, body:not(.sweater) .yarn-ends, body:not(.sweater) .tinsel, body:not(.sweater) .snow { display: none; }
 
+/* knit fabric canvas (sweater mode): the canvas draws V stitches, the buttons keep text, focus and labels */
+.fabric { position: absolute; z-index: 0; pointer-events: none; }
+.scarf.fabric-on .stitch { z-index: 1; }
+body:not(.sweater) .fabric { display: none; }
+.sweater .scarf.fabric-on .stitch, .sweater .scarf.fabric-on.dropped .stitch, .sweater .scarf.fabric-on.darned .stitch { background-color: transparent; background-image: none; box-shadow: none; }
+.sweater .scarf.fabric-on .stitch span { background: var(--cream); color: var(--ink); padding: 0 5px; border-radius: 6px; box-shadow: 0 0 0 2px var(--ink); }
+.sweater .scarf.fabric-on .stitch b { color: #fff; text-shadow: 2px 2px 0 var(--ink), -1px -1px 0 var(--ink); }
+.sweater .scarf.fabric-on .darn { display: none; }
+.sweater .scarf.fabric-on.dropped .stitch.culprit { border-style: dashed; }
 @media (max-width: 1100px) { h1 { white-space: normal; font-size: 36px; } .tabs a { padding: 10px 8px; font-size: 15px; } }
 @media (max-width: 680px) {
   .top { padding: 0 10px; gap: 8px; } .brand span:last-child { display: none; }
@@ -234,7 +273,7 @@ body:not(.sweater) .scarf-wrap::before, body:not(.sweater) .scarf-wrap::after, b
   .tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 25; margin: 0; background: var(--red); border-top: 4px solid var(--gold); justify-content: space-around; padding: 4px; }
   .tabs a { font-size: 14px; padding: 8px 6px; }
   main { padding: 0 12px 80px; }
-  h1 { font-size: 28px; } .sub { font-size: 18px; }
+  h1 { font-size: 28px; } .sub { font-size: 18px; } .hero { text-align: left; gap: 8px; } .machine { width: 76px; }
   .scarf-wrap { padding: 30px 0; }
   .scarf-wrap::before, .scarf-wrap::after { left: 20%; right: 20%; width: auto; height: 26px; top: auto; background: repeating-linear-gradient(90deg, var(--gold) 0 5px, transparent 5px 10px); }
   .scarf-wrap::before { top: 4px; } .scarf-wrap::after { bottom: 4px; }
@@ -252,7 +291,7 @@ body:not(.sweater) .scarf-wrap::before, body:not(.sweater) .scarf-wrap::after, b
   .stamp { font-size: 24px; top: 6px; right: 4%; }
   .stitch span { font-size: 16px; }
   .first { min-height: 0; }
-  .care { position: static; display: block; margin: 8px 6% 0; }
+  .care { position: static; display: block; margin: 8px 6% 0; } .hem { margin: 10px auto 0; }
   .baubles { width: 100%; justify-content: center; } .bauble { width: 140px; }
   .ribbon { clip-path: none; padding-inline: 14px; }
   .ribbon-actions .primary { width: 100%; justify-content: center; }
